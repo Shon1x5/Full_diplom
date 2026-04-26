@@ -659,7 +659,7 @@ export const queries = {
     );
     
     return rows.map(row => ({
-      date: row.date.toISOString().split('T')[0],
+      date: row.date instanceof Date ? row.date.toISOString().split('T')[0] : String(row.date).split('T')[0],
       positive: parseInt(row.positive),
       negative: parseInt(row.negative),
       neutral: parseInt(row.neutral)

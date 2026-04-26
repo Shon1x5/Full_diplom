@@ -3,24 +3,24 @@ import { ParsedReview } from '../types';
 export declare class YandexParser extends BaseParser {
     constructor();
     /**
-     * Извлечение ID продукта из URL
+     * Извлекает числовой ID товара из URL Яндекс.Маркета.
+     *
+     * Поддерживаемые форматы:
+     *  - /product--name/123456
+     *  - /product/123456
+     *  - /catalog--cat/id/product--name/123456
+     *  - любой URL, где встречается последовательность /product.../ЧИСЛО
+     *  - fallback: любой длинный числовой фрагмент пути (≥6 цифр)
      */
     private extractProductId;
-    /**
-     * Получение информации о продукте
-     */
     getProductInfo(url: string): Promise<ProductInfo>;
-    /**
-     * Получение общего количества отзывов
-     */
     getTotalReviews(url: string): Promise<number>;
-    /**
-     * Парсинг одной страницы отзывов
-     */
     parsePage(url: string, page: number): Promise<ParsedReview[]>;
-    /**
-     * Извлечение отзывов из HTML Яндекс.Маркета
-     */
-    private extractReviewsFromHtml;
+    private buildReviewsUrl;
+    private extractReviews;
+    /** Детерминированное псевдослучайное число на основе строки */
+    private seededRandom;
+    private getMockReviewCount;
+    private generateMockReviews;
 }
 //# sourceMappingURL=yandexParser.d.ts.map

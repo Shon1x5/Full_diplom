@@ -1,60 +1,133 @@
+// src/services/authService.ts
 import bcrypt from 'bcrypt';
-import { pool } from '../config/database'; // Импорт pool
-import { generateToken, TokenPayload } from '../config/jwt';
-import { CreateUserDTO, AuthResponse } from '../types';
+import { queries } from '../db/queries';
+import { generateToken } from '../config/jwt';
+import { CreateUserDTO, LoginDTO, AuthResponse, PublicUser } from '../types';
+import { ApiError } from '../middleware/errorHandler';
 import { logger } from '../utils/logger';
 
-const SALT_ROUNDS = 10; // Исправлено название
+const SALT_ROUNDS = 10;
 
 export class AuthService {
-    async register(userData: CreateUserDTO): Promise<AuthResponse> {
-        const client = await pool.connect(); // ✅ 1. Получаем соединение
-        
-        try {
-            // ✅ 2. Проверяем существующего пользователя по EMAIL
-            const existingUser = await client.query(
-                'SELECT id FROM users WHERE email = $1',
-                [userData.email]
-            );
-
-            if (existingUser.rows.length > 0) {
-                throw new Error('Пользователь с таким email уже существует');
-            }
-
-            // ✅ 3. Хешируем пароль
-            const hashedPassword = await bcrypt.hash(userData.password, SALT_ROUNDS);
-
-            // ✅ 4. Создаём пользователя - ПРАВИЛЬНЫЙ ЗАПРОС
-            const result = await client.query(
-                `INSERT INTO users (email, password_hash, first_name, last_name, role, is_active)
-                 VALUES ($1, $2, $3, $4, 'user', true)
-                 RETURNING id, email, first_name, last_name, role, created_at`,
-                [userData.email, hashedPassword, userData.firstName, userData.lastName]
-            );
-
-            const newUser = result.rows[0];
-
-            // ✅ 5. Генерация JWT - ПРАВИЛЬНО
-            const tokenPayload: TokenPayload = {
-                userId: newUser.id,      // Берем из newUser
-                email: newUser.email,    // Берем из newUser
-                role: newUser.role       // Берем из newUser
-            };
-
-            const token = generateToken(tokenPayload);
-
-            logger.info(`New user registered: ${newUser.email}`);
-
-            return {
-                user: newUser,
-                token
-            };
-
-        } catch (error) {
-            logger.error('Registration error:', error);
-            throw error;
-        } finally {
-            client.release(); // ✅ 6. ВСЕГДА закрываем соединение
-        }
+  /**
+   * Регистрация нового пользователя
+   */
+  async register(userData: CreateUserDTO): Promise<AuthResponse> {
+    // Проверяем — нет ли уже такого email
+    const existing = await queries.findUserByEmail(userData.email);
+    if (existing) {
+      throw new ApiError(409, 'Пользователь с таким email уже существует');
     }
+
+    // Хешируем пароль
+    const password_hash = await bcrypt.hash(userData.password, SALT_ROUNDS);
+
+    // Создаём пользователя через слой queries
+    const newUser = await queries.createUser({
+      email: userData.email,
+      password_hash,
+      name: userData.name,
+      role: 'user'
+    });
+
+    // Генерируем JWT
+    const token = generateToken({
+      userId: newUser.id,
+      email: newUser.email,
+      role: newUser.role
+    });
+
+    logger.info(`Зарегистрирован пользователь: ${newUser.email}`);
+
+    return { user: newUser, token };
+  }
+
+  /**
+   * Вход пользователя по email + пароль
+   */
+  async login(dto: LoginDTO): Promise<AuthResponse> {
+    // Ищем пользователя с хешем пароля
+    const userWithPassword = await queries.findUserByEmailWithPassword(dto.email);
+    if (!userWithPassword) {
+      throw new ApiError(401, 'Неверный email или пароль');
+    }
+
+    // Сравниваем пароль
+    const passwordValid = await bcrypt.compare(dto.password, userWithPassword.password_hash);
+    if (!passwordValid) {
+      throw new ApiError(401, 'Неверный email или пароль');
+    }
+
+    // Генерируем JWT
+    const token = generateToken({
+      userId: userWithPassword.id,
+      email: userWithPassword.email,
+      role: userWithPassword.role
+    });
+
+    // Возвращаем публичные данные (без пароля)
+    const { password_hash, ...publicUser } = userWithPassword;
+
+    logger.info(`Пользователь вошёл: ${userWithPassword.email}`);
+
+    return { user: publicUser as PublicUser, token };
+  }
+
+  /**
+   * Получение профиля текущего пользователя
+   */
+  async getMe(userId: number): Promise<PublicUser> {
+    const user = await queries.findUserById(userId);
+    if (!user) {
+      throw new ApiError(404, 'Пользователь не найден');
+    }
+    return user;
+  }
+
+  /**
+   * Обновление профиля: имя, email, пароль
+   */
+  async updateProfile(
+    userId: number,
+    data: { name?: string; email?: string; currentPassword?: string; newPassword?: string }
+  ): Promise<PublicUser> {
+    const userWithPwd = await queries.findUserByIdWithPassword(userId);
+    if (!userWithPwd) throw new ApiError(404, 'Пользователь не найден');
+
+    const updates: { name?: string; email?: string; password_hash?: string } = {};
+
+    if (data.name !== undefined) {
+      updates.name = data.name.trim() || userWithPwd.name;
+    }
+
+    if (data.email && data.email !== userWithPwd.email) {
+      const existing = await queries.findUserByEmail(data.email);
+      if (existing) throw new ApiError(409, 'Email уже занят другим пользователем');
+      updates.email = data.email.trim().toLowerCase();
+    }
+
+    if (data.newPassword) {
+      if (!data.currentPassword) {
+        throw new ApiError(400, 'Укажите текущий пароль для смены');
+      }
+      const valid = await bcrypt.compare(data.currentPassword, userWithPwd.password_hash);
+      if (!valid) throw new ApiError(401, 'Текущий пароль неверен');
+      if (data.newPassword.length < 6) {
+        throw new ApiError(400, 'Новый пароль должен содержать минимум 6 символов');
+      }
+      updates.password_hash = await bcrypt.hash(data.newPassword, SALT_ROUNDS);
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return userWithPwd as PublicUser;
+    }
+
+    const updated = await queries.updateUser(userId, updates);
+    if (!updated) throw new ApiError(500, 'Не удалось обновить профиль');
+
+    logger.info(`Пользователь ${userId} обновил профиль`);
+    return updated;
+  }
 }
+
+export const authService = new AuthService();

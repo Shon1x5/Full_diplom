@@ -100,7 +100,7 @@ export const validationSchemas = {
   register: [
     { field: 'email', required: true, type: 'email' as const, message: 'Корректный email обязателен' },
     { field: 'password', required: true, type: 'string' as const, min: 6, message: 'Пароль должен содержать минимум 6 символов' },
-    { field: 'name', required: true, type: 'string' as const, min: 2, message: 'Имя должно содержать минимум 2 символа' }
+    { field: 'name', required: false, type: 'string' as const, min: 2, message: 'Имя должно содержать минимум 2 символа' }
   ],
 
   // Валидация логина

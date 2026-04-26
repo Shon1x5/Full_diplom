@@ -1,19 +1,28 @@
 import { BaseParser, ProductInfo } from './baseParser';
 import { ParsedReview } from '../types';
 
-interface WildberriesFeedback {
-  id: string;
+interface WBFeedback {
+  id: number;
   text: string;
   createdDate: string;
   productValuation: number;
-  user: {
-    name: string;
-  };
+  wbUserDetails?: { name?: string };
+  userName?: string;
 }
 
-interface WildberriesApiResponse {
-  data: {
-    feedbacks: WildberriesFeedback[];
+interface WBFeedbacksResponse {
+  feedbacks: WBFeedback[];
+}
+
+interface WBCardProduct {
+  id: number;
+  root: number;
+  name: string;
+}
+
+interface WBCardResponse {
+  data?: {
+    products?: WBCardProduct[];
   };
 }
 
@@ -22,96 +31,83 @@ export class WildberriesParser extends BaseParser {
     super('wildberries');
   }
 
-  /**
-   * Извлечение ID продукта из URL
-   */
-  private extractProductId(url: string): string | null {
-    const match = url.match(/\/catalog\/(\d+)\/detail\.aspx/);
+  private extractNmId(url: string): string | null {
+    const match = url.match(/\/catalog\/(\d+)/);
     return match ? match[1] : null;
   }
 
   /**
-   * Получение информации о продукте
+   * Получаем imtId (root) по nmId через card API
    */
-  async getProductInfo(url: string): Promise<ProductInfo> {
-    const productId = this.extractProductId(url);
-    if (!productId) {
-      throw new Error('Invalid Wildberries URL');
-    }
-
+  private async getImtId(nmId: string): Promise<string | null> {
     try {
-      // Загружаем страницу товара для получения названия
-      const html = await this.fetchHtml(url);
-      
-      // Парсим название через cheerio
-      const cheerio = require('cheerio');
-      const $ = cheerio.load(html);
-      
-      // Пробуем разные селекторы для названия
-      let productName = $('h1[data-link="text{:selectedNomenclature}"]').text().trim();
-      if (!productName) {
-        productName = $('h1').first().text().trim();
-      }
-
-      return {
-        name: productName || 'Неизвестный товар',
-        externalId: productId
-      };
-    } catch (error) {
-      console.error('Error fetching product info:', error);
-      return {
-        name: 'Неизвестный товар',
-        externalId: productId
-      };
+      const apiUrl = `https://card.wb.ru/cards/v1/detail?appType=1&curr=rub&dest=-1257786&nm=${nmId}`;
+      const data = await this.fetchJson<WBCardResponse>(apiUrl);
+      const product = data?.data?.products?.[0];
+      return product?.root ? String(product.root) : null;
+    } catch {
+      return null;
     }
   }
 
-  /**
-   * Получение общего количества отзывов
-   */
-  async getTotalReviews(url: string): Promise<number> {
-    const productId = this.extractProductId(url);
-    if (!productId) return 0;
+  async getProductInfo(url: string): Promise<ProductInfo> {
+    const nmId = this.extractNmId(url);
+    if (!nmId) throw new Error('Invalid Wildberries URL');
 
     try {
-      // Используем API Wildberries для получения количества отзывов
-      const apiUrl = `https://feedbacks-api.wildberries.ru/api/v1/feedbacks?productId=${productId}&take=1&skip=0`;
+      const apiUrl = `https://card.wb.ru/cards/v1/detail?appType=1&curr=rub&dest=-1257786&nm=${nmId}`;
+      const data = await this.fetchJson<WBCardResponse>(apiUrl);
+      const product = data?.data?.products?.[0];
+
+      return {
+        name: product?.name || 'Неизвестный товар',
+        externalId: nmId
+      };
+    } catch {
+      return { name: 'Неизвестный товар', externalId: nmId };
+    }
+  }
+
+  async getTotalReviews(url: string): Promise<number> {
+    const nmId = this.extractNmId(url);
+    if (!nmId) return 0;
+
+    try {
+      const imtId = await this.getImtId(nmId);
+      if (!imtId) return 0;
+
+      const apiUrl = `https://feedbacks2.wb.ru/feedbacks/v1/${imtId}?skip=0&take=1`;
       const data = await this.fetchJson<any>(apiUrl);
-      
-      return data?.data?.count || 0;
-    } catch (error) {
-      console.error('Error getting total reviews:', error);
+      // feedbackCount — все отзывы; feedbackCountWithPhoto — только с фото (занижает счёт)
+      return data?.feedbackCount ?? data?.feedbackCountWithPhoto ?? data?.feedbacks?.length ?? 0;
+    } catch {
       return 0;
     }
   }
 
-  /**
-   * Парсинг одной страницы отзывов
-   */
   async parsePage(url: string, page: number): Promise<ParsedReview[]> {
-    const productId = this.extractProductId(url);
-    if (!productId) return [];
+    const nmId = this.extractNmId(url);
+    if (!nmId) return [];
 
     try {
-      // Wildberries использует API с пагинацией
-      const skip = (page - 1) * 20; // 20 отзывов на странице
-      const apiUrl = `https://feedbacks-api.wildberries.ru/api/v1/feedbacks?productId=${productId}&take=20&skip=${skip}`;
-      
-      const response = await this.fetchJson<WildberriesApiResponse>(apiUrl);
-      
-      if (!response?.data?.feedbacks) {
-        return [];
-      }
+      const imtId = await this.getImtId(nmId);
+      if (!imtId) return [];
 
-      return response.data.feedbacks.map(feedback => ({
-        author: feedback.user?.name || 'Аноним',
-        rating: feedback.productValuation,
-        text: this.cleanText(feedback.text || ''),
-        date: feedback.createdDate ? this.parseDate(feedback.createdDate) : null
+      const skip = (page - 1) * 20;
+      const apiUrl = `https://feedbacks2.wb.ru/feedbacks/v1/${imtId}?skip=${skip}&take=20`;
+      const response = await this.fetchJson<WBFeedbacksResponse>(apiUrl);
+
+      if (!response?.feedbacks?.length) return [];
+
+      return response.feedbacks.map(fb => ({
+        author:      fb.wbUserDetails?.name || fb.userName || 'Аноним',
+        rating:      fb.productValuation,
+        text:        this.cleanText(fb.text || ''),
+        date:        fb.createdDate ? this.parseDate(fb.createdDate) : null,
+        external_id: String(fb.id)
       }));
-
     } catch (error) {
-      console.error(`Error parsing page ${page}:`, error);
+      console.error(`WB parse page ${page} error:`, error);
       return [];
     }
   }

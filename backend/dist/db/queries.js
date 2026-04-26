@@ -1,156 +1,486 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.dbQueries = void 0;
+exports.queries = void 0;
+// src/db/queries.ts
 const database_1 = require("../config/database");
-exports.dbQueries = {
+exports.queries = {
+    // ========================================
     // Users
-    async createUser(email, hashedPassword, role = 'user') {
-        const { rows } = await database_1.pool.query(`INSERT INTO users (email, password, role) 
-       VALUES ($1, $2, $3) 
-       RETURNING id, email, role, created_at`, [email, hashedPassword, role]);
-        return rows[0];
-    },
-    async findUserByEmail(email) {
-        const { rows } = await database_1.pool.query('SELECT * FROM users WHERE email = $1', [email]);
-        return rows[0] || null;
-    },
-    async findUserById(id) {
-        const { rows } = await database_1.pool.query('SELECT id, email, role, created_at FROM users WHERE id = $1', [id]);
-        return rows[0] || null;
-    },
-    // Products
-    async createProduct(marketplace, productUrl, productName, productExternalId) {
-        const { rows } = await database_1.pool.query(`INSERT INTO products (marketplace, product_url, product_name, product_external_id) 
+    // ========================================
+    /**
+     * Создание нового пользователя
+     */
+    async createUser(userData) {
+        const { rows } = await database_1.pool.query(`INSERT INTO users (email, password_hash, name, role) 
        VALUES ($1, $2, $3, $4) 
-       RETURNING *`, [marketplace, productUrl, productName || null, productExternalId || null]);
+       RETURNING id, email, name, role, created_at`, [userData.email, userData.password_hash, userData.name || null, userData.role || 'user']);
         return rows[0];
     },
-    async getProductById(id) {
+    /**
+     * Поиск пользователя по email (с паролем для аутентификации)
+     */
+    async findUserByEmailWithPassword(email) {
+        const { rows } = await database_1.pool.query('SELECT * FROM users WHERE email = $1', [email]);
+        if (!rows[0])
+            return null;
+        const user = rows[0];
+        return {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            password_hash: user.password_hash,
+            created_at: user.created_at,
+            updated_at: user.updated_at
+        };
+    },
+    /**
+     * Поиск пользователя по email (публичные данные без пароля)
+     */
+    async findUserByEmail(email) {
+        const { rows } = await database_1.pool.query('SELECT id, email, name, role, created_at FROM users WHERE email = $1', [email]);
+        return rows[0] || null;
+    },
+    /**
+     * Поиск пользователя по ID (публичные данные без пароля)
+     */
+    async findUserById(id) {
+        const { rows } = await database_1.pool.query('SELECT id, email, name, role, created_at FROM users WHERE id = $1', [id]);
+        return rows[0] || null;
+    },
+    /**
+     * Поиск пользователя по ID (с паролем для внутренних операций)
+     */
+    async findUserByIdWithPassword(id) {
+        const { rows } = await database_1.pool.query('SELECT * FROM users WHERE id = $1', [id]);
+        if (!rows[0])
+            return null;
+        const user = rows[0];
+        return {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            password_hash: user.password_hash,
+            created_at: user.created_at,
+            updated_at: user.updated_at
+        };
+    },
+    /**
+     * Обновление данных пользователя
+     */
+    async updateUser(userId, updates) {
+        const setClauses = [];
+        const values = [];
+        let paramIndex = 1;
+        // Динамически строим SET часть запроса
+        const updateFields = ['email', 'name', 'password_hash', 'role'];
+        updateFields.forEach(field => {
+            if (updates[field] !== undefined) {
+                setClauses.push(`${field} = $${paramIndex}`);
+                values.push(updates[field]);
+                paramIndex++;
+            }
+        });
+        if (setClauses.length === 0)
+            return null;
+        setClauses.push(`updated_at = NOW()`);
+        const query = `
+      UPDATE users 
+      SET ${setClauses.join(', ')}
+      WHERE id = $${paramIndex}
+      RETURNING id, email, name, role, created_at, updated_at
+    `;
+        values.push(userId);
+        const { rows } = await database_1.pool.query(query, values);
+        return rows[0] || null;
+    },
+    /**
+     * Получение всех пользователей
+     */
+    async getAllUsers() {
+        const { rows } = await database_1.pool.query('SELECT id, email, name, role, created_at FROM users ORDER BY created_at DESC');
+        return rows;
+    },
+    /**
+     * Удаление пользователя
+     */
+    async deleteUser(userId) {
+        const { rowCount } = await database_1.pool.query('DELETE FROM users WHERE id = $1', [userId]);
+        return (rowCount ?? 0) > 0;
+    },
+    // ========================================
+    // Products
+    // ========================================
+    /**
+     * Создание нового продукта
+     */
+    async createProduct(productData) {
+        const { rows } = await database_1.pool.query(`INSERT INTO products 
+       (name, brand, external_id, marketplace, url, user_id) 
+       VALUES ($1, $2, $3, $4, $5, $6) 
+       RETURNING *`, [
+            productData.name,
+            productData.brand || null,
+            productData.external_id,
+            productData.marketplace,
+            productData.url,
+            productData.user_id || null
+        ]);
+        return rows[0];
+    },
+    /**
+     * Поиск продукта по ID
+     */
+    async findProductById(id) {
         const { rows } = await database_1.pool.query('SELECT * FROM products WHERE id = $1', [id]);
         return rows[0] || null;
     },
-    async updateProduct(productId, data) {
-        const updates = [];
-        const params = [productId];
-        let paramIndex = 2;
-        if (data.product_name !== undefined) {
-            updates.push(`product_name = $${paramIndex++}`);
-            params.push(data.product_name);
-        }
-        if (data.product_external_id !== undefined) {
-            updates.push(`product_external_id = $${paramIndex++}`);
-            params.push(data.product_external_id);
-        }
-        if (updates.length === 0)
-            return;
-        updates.push(`updated_at = NOW()`);
-        await database_1.pool.query(`UPDATE products SET ${updates.join(', ')} WHERE id = $1`, params);
+    /**
+     * Поиск продукта по external_id
+     */
+    async findProductByExternalId(externalId, marketplace) {
+        const { rows } = await database_1.pool.query('SELECT * FROM products WHERE external_id = $1 AND marketplace = $2', [externalId, marketplace]);
+        return rows[0] || null;
     },
+    /**
+     * Получение продуктов пользователя
+     */
+    async getProductsByUserId(userId) {
+        const { rows } = await database_1.pool.query('SELECT * FROM products WHERE user_id = $1 ORDER BY created_at DESC', [userId]);
+        return rows;
+    },
+    /**
+     * Обновление продукта
+     */
+    async updateProduct(productId, updates) {
+        const setClauses = [];
+        const values = [];
+        let paramIndex = 1;
+        Object.entries(updates).forEach(([key, value]) => {
+            if (value !== undefined) {
+                setClauses.push(`${key} = $${paramIndex}`);
+                values.push(value);
+                paramIndex++;
+            }
+        });
+        if (setClauses.length === 0)
+            return null;
+        setClauses.push(`updated_at = NOW()`);
+        const query = `
+      UPDATE products 
+      SET ${setClauses.join(', ')}
+      WHERE id = $${paramIndex}
+      RETURNING *
+    `;
+        values.push(productId);
+        const { rows } = await database_1.pool.query(query, values);
+        return rows[0] || null;
+    },
+    /**
+     * Удаление продукта
+     */
+    async deleteProduct(productId) {
+        const { rowCount } = await database_1.pool.query('DELETE FROM products WHERE id = $1', [productId]);
+        return (rowCount ?? 0) > 0;
+    },
+    // ========================================
     // Reviews
-    async createReview(review) {
+    // ========================================
+    /**
+     * Создание отзыва
+     */
+    async createReview(reviewData) {
         const { rows } = await database_1.pool.query(`INSERT INTO reviews 
-       (product_id, author, rating, text, review_date, sentiment, sentiment_score) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7) 
-       RETURNING *`, [review.product_id, review.author, review.rating, review.text, review.review_date,
-            review.sentiment, review.sentiment_score]);
+       (product_id, external_id, marketplace, author, rating, text, date, 
+        sentiment_score, sentiment_label, pros, cons) 
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) 
+       RETURNING *`, [
+            reviewData.product_id,
+            reviewData.external_id,
+            reviewData.marketplace,
+            reviewData.author,
+            reviewData.rating,
+            reviewData.text,
+            reviewData.date,
+            reviewData.sentiment_score,
+            reviewData.sentiment_label,
+            reviewData.pros,
+            reviewData.cons
+        ]);
         return rows[0];
     },
-    async getReviewsByProductId(productId, limit = 100, offset = 0, sentiment) {
+    /**
+     * Поиск отзыва по external_id
+     */
+    async findReviewByExternalId(externalId, marketplace) {
+        const { rows } = await database_1.pool.query('SELECT * FROM reviews WHERE external_id = $1 AND marketplace = $2', [externalId, marketplace]);
+        return rows[0] || null;
+    },
+    /**
+     * Получение отзывов по продукту
+     */
+    async getReviewsByProductId(productId, options = {}) {
         let query = 'SELECT * FROM reviews WHERE product_id = $1';
         const params = [productId];
-        if (sentiment) {
-            query += ' AND sentiment = $2';
-            params.push(sentiment);
+        let paramIndex = 2;
+        if (options.sentiment) {
+            query += ` AND sentiment_label = $${paramIndex++}`;
+            params.push(options.sentiment);
         }
-        query += ' ORDER BY review_date DESC LIMIT $' + (params.length + 1) + ' OFFSET $' + (params.length + 2);
-        params.push(limit, offset);
+        if (options.startDate) {
+            query += ` AND date >= $${paramIndex++}`;
+            params.push(options.startDate);
+        }
+        if (options.endDate) {
+            query += ` AND date <= $${paramIndex++}`;
+            params.push(options.endDate);
+        }
+        query += ' ORDER BY date DESC';
+        if (options.limit) {
+            query += ` LIMIT $${paramIndex++}`;
+            params.push(options.limit);
+        }
+        if (options.offset) {
+            query += ` OFFSET $${paramIndex++}`;
+            params.push(options.offset);
+        }
         const { rows } = await database_1.pool.query(query, params);
         return rows;
     },
+    /**
+     * Количество отзывов по продукту
+     */
+    async getReviewsCountByProductId(productId) {
+        const { rows } = await database_1.pool.query('SELECT COUNT(*) as count FROM reviews WHERE product_id = $1', [productId]);
+        return parseInt(rows[0].count);
+    },
+    /**
+     * Удаление отзыва
+     */
+    async deleteReview(reviewId) {
+        const { rowCount } = await database_1.pool.query('DELETE FROM reviews WHERE id = $1', [reviewId]);
+        return (rowCount ?? 0) > 0;
+    },
+    // ========================================
     // Parsing Tasks
-    async createParsingTask(userId, productId) {
-        const { rows } = await database_1.pool.query(`INSERT INTO parsing_tasks (user_id, product_id, status) 
-       VALUES ($1, $2, 'pending') 
-       RETURNING *`, [userId, productId]);
-        return rows[0];
+    // ========================================
+    /**
+     * Создание задачи парсинга
+     */
+    async createParsingTask(taskData) {
+        await database_1.pool.query(`INSERT INTO parsing_tasks 
+       (id, user_id, marketplace, product_url, status, progress, created_at, updated_at) 
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [
+            taskData.id,
+            taskData.user_id,
+            taskData.marketplace,
+            taskData.product_url,
+            taskData.status,
+            taskData.progress,
+            taskData.created_at,
+            taskData.updated_at
+        ]);
     },
-    // 🔥 НОВЫЙ МЕТОД - updateParsingTask (с объектом параметров)
+    /**
+     * Обновление задачи парсинга
+     */
     async updateParsingTask(taskId, updates) {
-        const updateFields = [];
-        const params = [taskId];
-        let paramIndex = 2;
-        if (updates.progress !== undefined) {
-            updateFields.push(`progress = $${paramIndex++}`);
-            params.push(updates.progress);
-        }
-        if (updates.parsed_reviews !== undefined) {
-            updateFields.push(`parsed_reviews = $${paramIndex++}`);
-            params.push(updates.parsed_reviews);
-        }
-        if (updates.total_reviews !== undefined) {
-            updateFields.push(`total_reviews = $${paramIndex++}`);
-            params.push(updates.total_reviews);
-        }
-        if (updates.status) {
-            updateFields.push(`status = $${paramIndex++}`);
-            params.push(updates.status);
-            if (updates.status === 'completed' || updates.status === 'failed') {
-                updateFields.push(`completed_at = NOW()`);
+        const setClauses = [];
+        const values = [];
+        let paramIndex = 1;
+        // Динамически строим SET часть запроса
+        const updateFields = [
+            'status', 'progress', 'parsed_reviews', 'total_reviews',
+            'error', 'completed_at'
+        ];
+        updateFields.forEach(field => {
+            if (updates[field] !== undefined) {
+                setClauses.push(`${field} = $${paramIndex}`);
+                values.push(updates[field]);
+                paramIndex++;
             }
-        }
-        if (updates.error !== undefined) {
-            updateFields.push(`error = $${paramIndex++}`);
-            params.push(updates.error);
-        }
-        updateFields.push(`updated_at = NOW()`);
-        if (updateFields.length === 1)
+        });
+        setClauses.push(`updated_at = NOW()`);
+        if (setClauses.length === 1)
             return; // только updated_at
-        await database_1.pool.query(`UPDATE parsing_tasks SET ${updateFields.join(', ')} WHERE id = $1`, params);
+        const query = `
+      UPDATE parsing_tasks 
+      SET ${setClauses.join(', ')}
+      WHERE id = $${paramIndex}
+    `;
+        values.push(taskId);
+        await database_1.pool.query(query, values);
     },
-    // Существующий метод (оставляем для совместимости)
-    async updateParsingTaskProgress(taskId, progress, parsedReviews, status) {
-        const updates = [];
-        const params = [taskId];
-        let paramIndex = 2;
-        if (progress !== undefined) {
-            updates.push(`progress = $${paramIndex++}`);
-            params.push(progress);
-        }
-        if (parsedReviews !== undefined) {
-            updates.push(`parsed_reviews = $${paramIndex++}`);
-            params.push(parsedReviews);
-        }
-        if (status) {
-            updates.push(`status = $${paramIndex++}`);
-            params.push(status);
-            if (status === 'completed' || status === 'failed') {
-                updates.push(`completed_at = NOW()`);
-            }
-        }
-        updates.push(`updated_at = NOW()`);
-        await database_1.pool.query(`UPDATE parsing_tasks SET ${updates.join(', ')} WHERE id = $1`, params);
-    },
+    /**
+     * Получение задачи по ID
+     */
     async getParsingTaskById(taskId) {
         const { rows } = await database_1.pool.query('SELECT * FROM parsing_tasks WHERE id = $1', [taskId]);
         return rows[0] || null;
     },
+    /**
+     * Получение задач пользователя
+     */
     async getUserTasks(userId) {
-        const { rows } = await database_1.pool.query('SELECT * FROM parsing_tasks WHERE user_id = $1 ORDER BY created_at DESC', [userId]);
+        const { rows } = await database_1.pool.query(`SELECT * FROM parsing_tasks 
+       WHERE user_id = $1 
+       ORDER BY created_at DESC`, [userId]);
         return rows;
     },
+    /**
+     * Получение активных задач
+     */
+    async getActiveTasks(userId) {
+        let query = `SELECT * FROM parsing_tasks 
+                 WHERE status IN ('pending', 'running')`;
+        const params = [];
+        if (userId) {
+            query += ` AND user_id = $1`;
+            params.push(userId);
+        }
+        query += ` ORDER BY created_at DESC`;
+        const { rows } = await database_1.pool.query(query, params);
+        return rows;
+    },
+    /**
+     * Удаление задачи парсинга
+     */
+    async deleteParsingTask(taskId) {
+        const { rowCount } = await database_1.pool.query('DELETE FROM parsing_tasks WHERE id = $1', [taskId]);
+        return (rowCount ?? 0) > 0;
+    },
+    // ========================================
     // Dictionaries
+    // ========================================
+    /**
+     * Добавление слова в словарь
+     */
     async addDictionaryWord(type, word, weight = 1.0) {
         await database_1.pool.query(`INSERT INTO dictionaries (type, word, weight) 
        VALUES ($1, $2, $3) 
        ON CONFLICT (type, word) 
        DO UPDATE SET weight = $3, updated_at = NOW()`, [type, word, weight]);
     },
+    /**
+     * Получение слов из словаря
+     */
     async getDictionaryWords(type) {
         const { rows } = await database_1.pool.query('SELECT word, weight FROM dictionaries WHERE type = $1 ORDER BY word', [type]);
         return rows;
     },
+    /**
+     * Получение всех словарей
+     */
+    async getAllDictionaries() {
+        const { rows } = await database_1.pool.query('SELECT type, word, weight FROM dictionaries ORDER BY type, word');
+        const result = {};
+        rows.forEach(row => {
+            if (!result[row.type]) {
+                result[row.type] = [];
+            }
+            result[row.type].push({ word: row.word, weight: row.weight });
+        });
+        return result;
+    },
+    /**
+     * Удаление слова из словаря
+     */
     async deleteDictionaryWord(type, word) {
-        await database_1.pool.query('DELETE FROM dictionaries WHERE type = $1 AND word = $2', [type, word]);
+        const { rowCount } = await database_1.pool.query('DELETE FROM dictionaries WHERE type = $1 AND word = $2', [type, word]);
+        return (rowCount ?? 0) > 0;
+    },
+    /**
+     * Обновление веса слова в словаре
+     */
+    async updateDictionaryWord(type, word, weight) {
+        const { rowCount } = await database_1.pool.query(`UPDATE dictionaries 
+       SET weight = $3, updated_at = NOW() 
+       WHERE type = $1 AND word = $2`, [type, word, weight]);
+        return (rowCount ?? 0) > 0;
+    },
+    /**
+     * Статистика по словарям
+     */
+    async getDictionaryStats() {
+        const { rows } = await database_1.pool.query(`SELECT type, COUNT(*) as count 
+       FROM dictionaries 
+       GROUP BY type`);
+        const stats = {};
+        rows.forEach(row => {
+            stats[row.type] = parseInt(row.count);
+        });
+        return stats;
+    },
+    // ========================================
+    // Analytics
+    // ========================================
+    /**
+     * Общая статистика
+     */
+    async getOverallStats(userId) {
+        let query = `
+      SELECT 
+        COUNT(DISTINCT r.id) as total_reviews,
+        COUNT(DISTINCT p.id) as total_products,
+        COUNT(CASE WHEN r.sentiment_label = 'positive' THEN 1 END) as positive,
+        COUNT(CASE WHEN r.sentiment_label = 'negative' THEN 1 END) as negative,
+        COUNT(CASE WHEN r.sentiment_label = 'neutral' THEN 1 END) as neutral
+      FROM products p
+      LEFT JOIN reviews r ON p.id = r.product_id
+    `;
+        const params = [];
+        if (userId) {
+            query += ` WHERE p.user_id = $1`;
+            params.push(userId);
+        }
+        const { rows } = await database_1.pool.query(query, params);
+        return {
+            totalReviews: parseInt(rows[0].total_reviews) || 0,
+            totalProducts: parseInt(rows[0].total_products) || 0,
+            positive: parseInt(rows[0].positive) || 0,
+            negative: parseInt(rows[0].negative) || 0,
+            neutral: parseInt(rows[0].neutral) || 0
+        };
+    },
+    /**
+     * Тренды тональности по дням
+     */
+    async getSentimentTrends(startDate, endDate) {
+        const { rows } = await database_1.pool.query(`SELECT 
+        DATE(date) as date,
+        COUNT(CASE WHEN sentiment_label = 'positive' THEN 1 END) as positive,
+        COUNT(CASE WHEN sentiment_label = 'negative' THEN 1 END) as negative,
+        COUNT(CASE WHEN sentiment_label = 'neutral' THEN 1 END) as neutral
+      FROM reviews
+      WHERE date BETWEEN $1 AND $2
+      GROUP BY DATE(date)
+      ORDER BY DATE(date)`, [startDate, endDate]);
+        return rows.map(row => ({
+            date: row.date instanceof Date ? row.date.toISOString().split('T')[0] : String(row.date).split('T')[0],
+            positive: parseInt(row.positive),
+            negative: parseInt(row.negative),
+            neutral: parseInt(row.neutral)
+        }));
+    },
+    /**
+     * Получение последних отзывов
+     */
+    async getRecentReviews(limit = 10, userId) {
+        let query = `
+      SELECT r.* 
+      FROM reviews r
+      JOIN products p ON r.product_id = p.id
+    `;
+        const params = [];
+        if (userId) {
+            query += ` WHERE p.user_id = $1`;
+            params.push(userId);
+        }
+        query += ` ORDER BY r.date DESC LIMIT $${params.length + 1}`;
+        params.push(limit);
+        const { rows } = await database_1.pool.query(query, params);
+        return rows;
     }
 };
 //# sourceMappingURL=queries.js.map

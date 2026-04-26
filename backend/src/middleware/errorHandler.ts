@@ -29,7 +29,7 @@ export const errorHandler = (
     return res.status(err.statusCode).json({
       success: false,
       message: err.message,
-      errors: err.stack // в продакшене лучше убрать stack
+      ...(process.env.NODE_ENV !== 'production' && { errors: err.stack })
     });
   }
 

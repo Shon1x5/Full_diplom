@@ -14,10 +14,7 @@ export const generateToken = (payload: string | object | Buffer): string => {
 };
 
 export const verifyToken = (token: string): JwtPayload => {
-    try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        return decoded as JwtPayload;
-    } catch (error) {
-        throw new Error('Invalid token');
-    }
+    // Пробрасываем JsonWebTokenError и TokenExpiredError — их ловит errorHandler
+    const decoded = jwt.verify(token, JWT_SECRET);
+    return decoded as JwtPayload;
 };

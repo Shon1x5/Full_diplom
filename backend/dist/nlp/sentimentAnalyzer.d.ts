@@ -6,6 +6,7 @@ export declare class SentimentAnalyzer {
     private static readonly NEGATIONS_KEY;
     private static readonly NEUTRAL_THRESHOLD;
     static analyze(text: string): Promise<SentimentResult>;
+    private static lookup;
     private static isNegation;
     private static isIntensifier;
     private static getIntensifierValue;

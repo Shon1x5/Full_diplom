@@ -1,22 +1,5 @@
 // src/types/index.ts
 
-export interface User {
-  id: number;
-  email: string;
-  password_hash?: string;
-  name?: string;
-  role: 'user' | 'admin';
-  created_at: Date;
-  updated_at?: Date;
-}
-
-export interface UserCreate {
-  email: string;
-  password_hash: string;
-  name?: string;
-  role?: string;
-}
-
 export interface Product {
   id: number;
   name: string;
@@ -98,8 +81,21 @@ export interface DictionaryWord {
   weight: number;
 }
 
+// Отзыв, возвращаемый парсером маркетплейса
+export interface ParsedReview {
+  author: string;
+  rating: number;
+  text: string;
+  date: Date | null;
+  pros?: string | null;
+  cons?: string | null;
+  external_id?: string;
+}
+
 export interface SentimentResult {
   score: number;
+  /** analyzer returns `label`; service maps it to `sentiment` for external use */
+  label?: 'positive' | 'negative' | 'neutral';
   sentiment: 'positive' | 'negative' | 'neutral';
   confidence: number;
   details?: {
@@ -117,22 +113,6 @@ export interface TimeSeriesPoint {
   neutral: number;
   total: number;
 }
-
-export interface AnalyticsResult {
-  productId: number;
-  productName: string;
-  totalReviews: number;
-  averageRating: number;
-  sentimentDistribution: {
-    positive: number;
-    negative: number;
-    neutral: number;
-  };
-  timeline: TimeSeriesPoint[];
-  commonWords: Array<{ word: string; count: number }>;
-}
-
-// src/types/index.ts
 
 // Публичный пользователь (без пароля)
 export interface PublicUser {
@@ -165,18 +145,6 @@ export interface UserUpdate {
   role?: string;
 }
 
-// Существующий User оставляем для обратной совместимости,
-// но помечаем что пароль может отсутствовать
-export interface User {
-  id: number;
-  email: string;
-  password_hash?: string;  // опционально для публичных данных
-  name?: string;
-  role: 'user' | 'admin';
-  created_at: Date;
-  updated_at?: Date;
-}
-
 export type DictionaryType = 'positive' | 'negative' | 'intensifier' | 'negation';
 
 export interface DictionaryEntry {
@@ -187,8 +155,28 @@ export interface DictionaryEntry {
   created_at: Date;
 }
 
-export interface CreateDictionaryEntryDTO {
-  word: string;
-  type: DictionaryType;
-  weight?: number;
+// DTO для аутентификации
+export interface CreateUserDTO {
+  email: string;
+  password: string;
+  name?: string;
+}
+
+export interface LoginDTO {
+  email: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  user: PublicUser;
+  token: string;
+}
+
+// Универсальный ответ API
+export interface ApiResponse<T = any> {
+  success: boolean;
+  data?: T;
+  message?: string;
+  error?: string;
+  timestamp: string;
 }

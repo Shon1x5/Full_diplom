@@ -10,6 +10,7 @@ export function getParser(marketplace: string): BaseParser {
     case 'ozon':
       return new OzonParser();
     case 'yandex':
+    case 'yandex_market':
       return new YandexParser();
     default:
       throw new Error(`Unsupported marketplace: ${marketplace}`);

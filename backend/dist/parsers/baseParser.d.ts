@@ -20,6 +20,10 @@ export declare abstract class BaseParser {
      */
     abstract parsePage(url: string, page: number): Promise<ParsedReview[]>;
     /**
+     * Повторяет fn до maxAttempts раз при ошибке сети / 5xx
+     */
+    protected withRetry<T>(fn: () => Promise<T>, maxAttempts?: number, delayMs?: number): Promise<T>;
+    /**
      * Загрузка HTML страницы
      */
     protected fetchHtml(url: string): Promise<string>;

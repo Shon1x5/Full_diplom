@@ -1,121 +1,103 @@
+import * as cheerio from 'cheerio';
 import { BaseParser, ProductInfo } from './baseParser';
 import { ParsedReview } from '../types';
-
-interface OzonReview {
-  author: {
-    name: string;
-  };
-  text: string;
-  rating: number;
-  date: string;
-}
 
 export class OzonParser extends BaseParser {
   constructor() {
     super('ozon');
   }
 
-  /**
-   * Извлечение ID продукта из URL
-   */
   private extractProductId(url: string): string | null {
-    const match = url.match(/\/product\/[^/]+-(\d+)\//);
+    // Поддерживаем форматы:
+    // /product/name-123456/  или  /product/123456/
+    const match = url.match(/\/product\/(?:[^/]+-)?(\d+)\/?/);
     return match ? match[1] : null;
   }
 
-  /**
-   * Получение информации о продукте
-   */
   async getProductInfo(url: string): Promise<ProductInfo> {
     const productId = this.extractProductId(url);
-    if (!productId) {
-      throw new Error('Invalid OZON URL');
-    }
+    if (!productId) throw new Error('Invalid OZON URL. Ожидается: https://www.ozon.ru/product/name-123456/');
 
     try {
-      const html = await this.fetchHtml(url);
-      const cheerio = require('cheerio');
-      const $ = cheerio.load(html);
-      
-      // Поиск названия товара
-      let productName = $('h1[data-widget="webProductHeading"]').text().trim();
-      if (!productName) {
-        productName = $('h1').first().text().trim();
-      }
+      // Пробуем получить название через entrypoint API
+      const apiUrl = `https://www.ozon.ru/api/entrypoint-api.bx/page/json/v2?url=/product/${productId}/`;
+      const data = await this.fetchJson<any>(apiUrl);
+
+      const name = data?.widgetStates
+        ? this.extractOzonProductName(data.widgetStates)
+        : null;
 
       return {
-        name: productName || 'Неизвестный товар',
+        name: name || `Товар Ozon #${productId}`,
         externalId: productId
       };
-    } catch (error) {
-      console.error('Error fetching product info:', error);
-      return {
-        name: 'Неизвестный товар',
-        externalId: productId
-      };
+    } catch {
+      return { name: `Товар Ozon #${productId}`, externalId: productId };
     }
   }
 
-  /**
-   * Получение общего количества отзывов
-   */
-  async getTotalReviews(url: string): Promise<number> {
+  private extractOzonProductName(widgetStates: Record<string, string>): string | null {
     try {
-      const html = await this.fetchHtml(url);
-      const cheerio = require('cheerio');
-      const $ = cheerio.load(html);
-      
-      // Поиск элемента с количеством отзывов
-      const reviewsText = $('a[href*="reviews"] span').text();
-      const match = reviewsText.match(/(\d+)/);
-      
-      return match ? parseInt(match[1]) : 0;
-    } catch (error) {
-      console.error('Error getting total reviews:', error);
+      for (const key of Object.keys(widgetStates)) {
+        if (key.startsWith('webProductHeading')) {
+          const state = JSON.parse(widgetStates[key]);
+          if (state?.title) return state.title;
+        }
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  async getTotalReviews(url: string): Promise<number> {
+    const productId = this.extractProductId(url);
+    if (!productId) return 0;
+
+    try {
+      const apiUrl = `https://www.ozon.ru/api/entrypoint-api.bx/page/json/v2?url=/product/${productId}/reviews/`;
+      const data = await this.fetchJson<any>(apiUrl);
+
+      if (data?.widgetStates) {
+        for (const key of Object.keys(data.widgetStates)) {
+          if (key.startsWith('webReviewProductScore')) {
+            const state = JSON.parse(data.widgetStates[key]);
+            if (state?.reviewsCount) return parseInt(state.reviewsCount) || 0;
+          }
+        }
+      }
+      return 0;
+    } catch {
       return 0;
     }
   }
 
-  /**
-   * Парсинг одной страницы отзывов
-   */
   async parsePage(url: string, page: number): Promise<ParsedReview[]> {
     const productId = this.extractProductId(url);
     if (!productId) return [];
 
     try {
-      // OZON использует API для подгрузки отзывов
-      const apiUrl = `https://api.ozon.ru/composer-api.bx/page/json/v2?url=/product/reviews/list&params={"productId":${productId},"page":${page}}`;
-      
-      const response = await this.fetchJson<any>(apiUrl);
-      
-      // Парсим JSON ответ (структура может меняться)
-      const reviews = this.extractReviewsFromOzonResponse(response);
-      
-      return reviews.map(review => ({
-        author: review.author?.name || 'Аноним',
-        rating: review.rating,
-        text: this.cleanText(review.text || ''),
-        date: review.date ? this.parseDate(review.date) : null
-      }));
+      const apiUrl = `https://www.ozon.ru/api/entrypoint-api.bx/page/json/v2?url=/product/${productId}/reviews/?page=${page}`;
+      const data = await this.fetchJson<any>(apiUrl);
 
-    } catch (error) {
-      console.error(`Error parsing page ${page}:`, error);
+      if (!data?.widgetStates) return [];
+
+      for (const key of Object.keys(data.widgetStates)) {
+        if (key.startsWith('webListReviews')) {
+          const state = JSON.parse(data.widgetStates[key]);
+          const reviews: any[] = state?.reviews || [];
+          return reviews.map(r => ({
+            author:  r.author?.name || 'Аноним',
+            rating:  parseInt(r.score) || 5,
+            text:    this.cleanText(r.content || r.text || ''),
+            date:    r.publishedAt ? this.parseDate(r.publishedAt) : null,
+            pros:    r.advantages || null,
+            cons:    r.disadvantages || null,
+            external_id: String(r.id || '')
+          }));
+        }
+      }
       return [];
-    }
-  }
-
-  /**
-   * Извлечение отзывов из ответа OZON API
-   */
-  private extractReviewsFromOzonResponse(response: any): OzonReview[] {
-    try {
-      // Путь к данным может отличаться, пробуем разные варианты
-      return response?.reviews || 
-             response?.data?.reviews || 
-             response?.result?.reviews || 
-             [];
-    } catch {
+    } catch (err) {
+      console.warn(`Ozon page ${page} error:`, (err as Error).message);
       return [];
     }
   }

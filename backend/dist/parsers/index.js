@@ -17,6 +17,7 @@ function getParser(marketplace) {
         case 'ozon':
             return new ozonParser_1.OzonParser();
         case 'yandex':
+        case 'yandex_market':
             return new yandexParser_1.YandexParser();
         default:
             throw new Error(`Unsupported marketplace: ${marketplace}`);

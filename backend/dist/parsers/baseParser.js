@@ -16,17 +16,40 @@ class BaseParser {
         this.marketplace = marketplace;
     }
     /**
+     * Повторяет fn до maxAttempts раз при ошибке сети / 5xx
+     */
+    async withRetry(fn, maxAttempts = 3, delayMs = 1000) {
+        let lastError;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return await fn();
+            }
+            catch (err) {
+                lastError = err;
+                const status = err?.response?.status;
+                // Не повторяем на 4xx (кроме 429 Too Many Requests)
+                if (status && status >= 400 && status < 500 && status !== 429)
+                    throw err;
+                if (attempt < maxAttempts) {
+                    const wait = delayMs * attempt;
+                    await new Promise(r => setTimeout(r, wait));
+                }
+            }
+        }
+        throw lastError;
+    }
+    /**
      * Загрузка HTML страницы
      */
     async fetchHtml(url) {
-        const response = await this.axiosInstance.get(url);
+        const response = await this.withRetry(() => this.axiosInstance.get(url));
         return response.data;
     }
     /**
      * Загрузка JSON с API
      */
     async fetchJson(url) {
-        const response = await this.axiosInstance.get(url);
+        const response = await this.withRetry(() => this.axiosInstance.get(url));
         return response.data;
     }
     /**

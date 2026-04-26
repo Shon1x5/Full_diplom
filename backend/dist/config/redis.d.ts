@@ -1,3 +1,4 @@
+export declare let redisAvailable: boolean;
 export declare const redisClient: import("@redis/client").RedisClientType<{
     graph: {
         CONFIG_GET: typeof import("@redis/graph/dist/commands/CONFIG_GET");

@@ -1,0 +1,10 @@
+node_modules
+frontend/node_modules
+react_proj
+**/dist
+coverage
+.env
+*.md
+.git
+__tests__
+jest.config.js

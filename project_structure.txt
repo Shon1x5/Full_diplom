@@ -1,0 +1,163 @@
+./
+│   ├── .dockerignore
+│   ├── .env
+│   ├── .env.example
+│   ├── .gitignor
+│   ├── .gitignore
+│   ├── Dockerfile
+│   ├── README.md
+│   ├── docker-compose.yml
+│   ├── jest.config.js
+│   ├── package-lock.json
+│   ├── package.json
+│   ├── project_structure.txt
+│   ├── tree_maker.py
+│   ├── backend/
+│   │   ├── package-lock.json
+│   │   ├── tsconfig.json
+│   │   ├── scripts/
+│   │   │   ├── loadDictionaries.ts
+│   │   ├── src/
+│   │   │   ├── app.ts
+│   │   │   ├── index.ts
+│   │   │   ├── server.ts
+│   │   │   ├── config/
+│   │   │   │   ├── database.ts
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── jwt.ts
+│   │   │   │   ├── redis.ts
+│   │   │   ├── controllers/
+│   │   │   │   ├── adminController.ts
+│   │   │   │   ├── analyticsController.ts
+│   │   │   │   ├── authController.ts
+│   │   │   │   ├── demoController.ts
+│   │   │   │   ├── dictionaryController.ts
+│   │   │   │   ├── exportController.ts
+│   │   │   │   ├── parsingController.ts
+│   │   │   ├── db/
+│   │   │   │   ├── init.ts
+│   │   │   │   ├── queries.ts
+│   │   │   │   ├── schema.sql
+│   │   │   │   ├── seed.sql
+│   │   │   ├── dictionaries/
+│   │   │   │   ├── intensifiers.json
+│   │   │   │   ├── negations.json
+│   │   │   │   ├── negative.json
+│   │   │   │   ├── positive.json
+│   │   │   ├── middleware/
+│   │   │   │   ├── adminOnly.ts
+│   │   │   │   ├── auth.ts
+│   │   │   │   ├── errorHandler.ts
+│   │   │   │   ├── rateLimit.ts
+│   │   │   │   ├── validator.ts
+│   │   │   ├── nlp/
+│   │   │   │   ├── aspectAnalyzer.ts
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── sentimentAnalyzer.ts
+│   │   │   │   ├── tokenizer.ts
+│   │   │   ├── parsers/
+│   │   │   │   ├── baseParser.ts
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── ozonParser.ts
+│   │   │   │   ├── wildberriesParser.ts
+│   │   │   │   ├── yandexParser.ts
+│   │   │   ├── routes/
+│   │   │   │   ├── admin.ts
+│   │   │   │   ├── analytics.ts
+│   │   │   │   ├── auth.ts
+│   │   │   │   ├── demo.ts
+│   │   │   │   ├── dictionary.ts
+│   │   │   │   ├── export.ts
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── parsing.ts
+│   │   │   ├── services/
+│   │   │   │   ├── analyticsService.ts
+│   │   │   │   ├── authService.ts
+│   │   │   │   ├── dictionaryService.ts
+│   │   │   │   ├── exportService.ts
+│   │   │   │   ├── mockDataService.ts
+│   │   │   │   ├── parserService.ts
+│   │   │   │   ├── sentimentService.ts
+│   │   │   ├── sockets/
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── parsingProgress.ts
+│   │   │   ├── types/
+│   │   │   │   ├── analytics.types.ts
+│   │   │   │   ├── auth.types.ts
+│   │   │   │   ├── index.ts
+│   │   │   │   ├── review.types.ts
+│   │   │   ├── utils/
+│   │   │   │   ├── httpResponse.ts
+│   │   │   │   ├── logger.ts
+│   │   │   │   ├── textHelpers.ts
+│   │   │   ├── __tests__/
+│   │   │   │   ├── auth.test.ts
+│   │   │   │   ├── sentimentAnalyzer.test.ts
+│   │   │   │   ├── __mocks__/
+│   │   │   │   │   ├── redis.ts
+│   ├── frontend/
+│   │   ├── .dockerignore
+│   │   ├── .env
+│   │   ├── .env.example
+│   │   ├── .env.production
+│   │   ├── Dockerfile
+│   │   ├── nginx.conf
+│   │   ├── package-lock.json
+│   │   ├── package.json
+│   │   ├── tsconfig.json
+│   │   ├── public/
+│   │   │   ├── index.html
+│   │   │   ├── manifest.json
+│   │   ├── redis/
+│   │   │   ├── Dockerfile.redis
+│   │   │   ├── redis.conf
+│   │   ├── src/
+│   │   │   ├── App.css
+│   │   │   ├── App.tsx
+│   │   │   ├── index.css
+│   │   │   ├── index.tsx
+│   │   │   ├── components/
+│   │   │   ├── hooks/
+│   │   │   │   ├── useSocket.ts
+│   │   │   ├── pages/
+│   │   │   │   ├── Admin.tsx
+│   │   │   │   ├── Dashboard.tsx
+│   │   │   │   ├── Dictionaries.tsx
+│   │   │   │   ├── Login.tsx
+│   │   │   │   ├── NotFound.tsx
+│   │   │   │   ├── ProductDetail.tsx
+│   │   │   │   ├── Products.tsx
+│   │   │   │   ├── Profile.tsx
+│   │   │   │   ├── Tasks.tsx
+│   │   │   ├── services/
+│   │   │   │   ├── api.service.ts
+│   │   │   │   ├── auth.service.ts
+│   │   │   │   ├── pdf.service.ts
+│   │   │   │   ├── socket.service.ts
+│   │   │   ├── store/
+│   │   │   │   ├── auth.store.ts
+│   │   │   │   ├── socket.store.ts
+│   │   │   ├── types/
+│   ├── react_proj/
+│   │   ├── .gitignore
+│   │   ├── README.md
+│   │   ├── package-lock.json
+│   │   ├── package.json
+│   │   ├── public/
+│   │   │   ├── favicon.ico
+│   │   │   ├── index.html
+│   │   │   ├── logo192.png
+│   │   │   ├── logo512.png
+│   │   │   ├── manifest.json
+│   │   │   ├── robots.txt
+│   │   ├── src/
+│   │   │   ├── App.css
+│   │   │   ├── App.js
+│   │   │   ├── App.test.js
+│   │   │   ├── index.css
+│   │   │   ├── index.js
+│   │   │   ├── logo.svg
+│   │   │   ├── reportWebVitals.js
+│   │   │   ├── setupTests.js
+│   ├── shared/
+│   │   ├── types/

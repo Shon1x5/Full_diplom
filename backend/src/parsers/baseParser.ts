@@ -36,10 +36,36 @@ export abstract class BaseParser {
   abstract parsePage(url: string, page: number): Promise<ParsedReview[]>;
 
   /**
+   * Повторяет fn до maxAttempts раз при ошибке сети / 5xx
+   */
+  protected async withRetry<T>(
+    fn: () => Promise<T>,
+    maxAttempts = 3,
+    delayMs = 1000
+  ): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fn();
+      } catch (err: any) {
+        lastError = err;
+        const status = err?.response?.status;
+        // Не повторяем на 4xx (кроме 429 Too Many Requests)
+        if (status && status >= 400 && status < 500 && status !== 429) throw err;
+        if (attempt < maxAttempts) {
+          const wait = delayMs * attempt;
+          await new Promise(r => setTimeout(r, wait));
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  /**
    * Загрузка HTML страницы
    */
   protected async fetchHtml(url: string): Promise<string> {
-    const response = await this.axiosInstance.get(url);
+    const response = await this.withRetry(() => this.axiosInstance.get(url));
     return response.data;
   }
 
@@ -47,7 +73,7 @@ export abstract class BaseParser {
    * Загрузка JSON с API
    */
   protected async fetchJson<T>(url: string): Promise<T> {
-    const response = await this.axiosInstance.get(url);
+    const response = await this.withRetry(() => this.axiosInstance.get(url));
     return response.data;
   }
 

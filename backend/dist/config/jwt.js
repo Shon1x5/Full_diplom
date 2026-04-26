@@ -17,13 +17,9 @@ const generateToken = (payload) => {
 };
 exports.generateToken = generateToken;
 const verifyToken = (token) => {
-    try {
-        const decoded = jsonwebtoken_1.default.verify(token, JWT_SECRET);
-        return decoded;
-    }
-    catch (error) {
-        throw new Error('Invalid token');
-    }
+    // Пробрасываем JsonWebTokenError и TokenExpiredError — их ловит errorHandler
+    const decoded = jsonwebtoken_1.default.verify(token, JWT_SECRET);
+    return decoded;
 };
 exports.verifyToken = verifyToken;
 //# sourceMappingURL=jwt.js.map

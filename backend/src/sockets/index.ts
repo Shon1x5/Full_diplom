@@ -20,14 +20,14 @@ export const initSocket = (server: HttpServer): SocketServer => {
     console.log('🔌 New client connected:', socket.id);
 
     // Подписка на обновления задачи
-    socket.on('subscribe:task', (data: { taskId: number }) => {
+    socket.on('subscribe:task', (data: { taskId: string }) => {
       const room = `task:${data.taskId}`;
       socket.join(room);
       console.log(`📡 Client ${socket.id} subscribed to ${room}`);
     });
 
     // Отписка от задачи
-    socket.on('unsubscribe:task', (data: { taskId: number }) => {
+    socket.on('unsubscribe:task', (data: { taskId: string }) => {
       const room = `task:${data.taskId}`;
       socket.leave(room);
       console.log(`📡 Client ${socket.id} unsubscribed from ${room}`);

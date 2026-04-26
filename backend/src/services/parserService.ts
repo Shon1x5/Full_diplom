@@ -4,28 +4,12 @@ import { queries } from '../db/queries';
 import { sentimentService } from './sentimentService';
 import { logger } from '../utils/logger';
 import { ApiError } from '../middleware/errorHandler';
-import { io } from '../sockets'; // это мы создадим позже
+import { getSocket } from '../sockets';
+import { ParsedReview } from '../types';
+import { invalidateUserAnalyticsCache } from '../controllers/analyticsController';
+import { getParser } from '../parsers';
 
-// Типы для парсеров
 export type Marketplace = 'wildberries' | 'ozon' | 'yandex_market';
-
-export interface ParsedReview {
-  author: string;
-  rating: number;
-  text: string;
-  date: Date;
-  pros?: string | null;
-  cons?: string | null;
-  external_id?: string;
-}
-
-export interface ProductInfo {
-  name: string;
-  brand?: string;
-  externalId: string;
-  marketplace: Marketplace;
-  url: string;
-}
 
 export interface ParsingResult {
   taskId: string;
@@ -33,13 +17,6 @@ export interface ParsingResult {
   reviewsCount: number;
   success: boolean;
   errors?: string[];
-}
-
-// Интерфейс для парсера конкретного маркетплейса
-export interface MarketplaceParser {
-  getProductInfo(url: string): Promise<ProductInfo>;
-  getTotalReviews(url: string): Promise<number>;
-  parsePage(url: string, page: number): Promise<ParsedReview[]>;
 }
 
 export class ParserService {
@@ -51,432 +28,217 @@ export class ParserService {
     productUrl: string,
     marketplace: Marketplace
   ): Promise<{ taskId: string; message: string }> {
-    try {
-      // Валидируем URL
-      this.validateUrl(productUrl, marketplace);
+    this.validateUrl(productUrl, marketplace);
 
-      // Создаем задачу парсинга
-      const taskId = uuidv4();
-      
-      await queries.createParsingTask({
-        id: taskId,
-        user_id: userId,
-        marketplace,
-        product_url: productUrl,
-        status: 'pending',
-        progress: 0,
-        created_at: new Date(),
-        updated_at: new Date()
-      });
+    const taskId = uuidv4();
 
-      logger.info(`Создана задача парсинга: ${taskId} для ${marketplace}`);
+    await queries.createParsingTask({
+      id: taskId,
+      user_id: userId,
+      marketplace,
+      product_url: productUrl,
+      status: 'pending',
+      progress: 0,
+      created_at: new Date(),
+      updated_at: new Date()
+    });
 
-      // Запускаем парсинг в фоне (не ждем)
-      this.runParsing(taskId, userId, productUrl, marketplace).catch(error => {
-        logger.error(`Ошибка в фоновом парсинге задачи ${taskId}: ${error}`);
-      });
+    logger.info(`Создана задача парсинга: ${taskId} для ${marketplace}`);
 
-      return {
-        taskId,
-        message: 'Парсинг запущен. Следите за прогрессом через WebSocket.'
-      };
-    } catch (error) {
-      logger.error(`Ошибка при запуске парсинга: ${error}`);
-      throw error;
-    }
+    // Запускаем парсинг в фоне (не ждём)
+    this.runParsing(taskId, userId, productUrl, marketplace).catch(err =>
+      logger.error(`Ошибка фонового парсинга ${taskId}: ${err}`)
+    );
+
+    return { taskId, message: 'Парсинг запущен. Следите за прогрессом через WebSocket.' };
   }
 
-  /**
-   * Валидация URL в зависимости от маркетплейса
-   */
+  // ────────────────────────────────────────────────────────────────────────────
+
   private validateUrl(url: string, marketplace: Marketplace): void {
-    const patterns = {
-      wildberries: /wildberries\.ru\/catalog\/\d+\/detail\.aspx|wb\.ru\/product\/\d+/i,
-      ozon: /ozon\.ru\/product\/[\w-]+-\d+/i,
-      yandex_market: /market\.yandex\.ru\/product\/\d+/i
+    const patterns: Record<Marketplace, RegExp> = {
+      wildberries:  /wildberries\.ru/i,
+      ozon:         /ozon\.ru/i,
+      yandex_market:/yandex\.ru/i
     };
-
-    const pattern = patterns[marketplace];
-    if (!pattern || !pattern.test(url)) {
-      throw new ApiError(400, `Некорректный URL для маркетплейса ${marketplace}`);
+    if (!url.startsWith('http')) {
+      throw new ApiError(400, 'URL должен начинаться с http:// или https://');
+    }
+    if (!patterns[marketplace].test(url)) {
+      const examples: Record<Marketplace, string> = {
+        wildberries:   'https://www.wildberries.ru/catalog/12345/detail.aspx',
+        ozon:          'https://www.ozon.ru/product/name-12345/',
+        yandex_market: 'https://market.yandex.ru/product--name/12345'
+      };
+      throw new ApiError(400, `Некорректный URL. Пример: ${examples[marketplace]}`);
     }
   }
 
-  /**
-   * Получение парсера для конкретного маркетплейса
-   */
-  private getParser(marketplace: Marketplace): MarketplaceParser {
-    switch (marketplace) {
-      case 'wildberries':
-        return new WildberriesParser();
-      case 'ozon':
-        return new OzonParser();
-      case 'yandex_market':
-        return new YandexMarketParser();
-      default:
-        throw new ApiError(400, `Неподдерживаемый маркетплейс: ${marketplace}`);
-    }
-  }
-
-  /**
-   * Фоновый процесс парсинга
-   */
   private async runParsing(
     taskId: string,
     userId: number,
     productUrl: string,
     marketplace: Marketplace
-  ) {
-    let productId: number | null = null;
-    
+  ): Promise<void> {
     try {
-      // Обновляем статус задачи
-      await queries.updateParsingTask(taskId, {
-        status: 'running',
-        progress: 0,
-        updated_at: new Date()
-      });
+      await queries.updateParsingTask(taskId, { status: 'running', progress: 0 });
+      this.emitProgress(taskId, 0, 0, 0, 'Подготовка данных...');
 
-      this.emitProgress(taskId, 0, 0, 0, 'Инициализация парсинга...');
+      const parser = getParser(marketplace);
 
-      // Получаем парсер для маркетплейса
-      const parser = this.getParser(marketplace);
-      
-      // Получаем информацию о продукте
       this.emitProgress(taskId, 5, 0, 0, 'Получение информации о товаре...');
       const productInfo = await parser.getProductInfo(productUrl);
-      
-      // Создаем или получаем продукт в БД
-      const product = await this.getOrCreateProduct(productInfo, userId);
-      productId = product.id;
+      const product = await this.getOrCreateProduct(
+        productInfo.name,
+        productInfo.externalId,
+        marketplace,
+        productUrl,
+        userId
+      );
 
-      // Получаем общее количество отзывов
-      this.emitProgress(taskId, 10, 0, 0, 'Подсчет отзывов...');
+      this.emitProgress(taskId, 10, 0, 0, 'Подсчёт отзывов...');
       const totalReviews = await parser.getTotalReviews(productUrl);
-      
-      if (totalReviews === 0) {
-        await queries.updateParsingTask(taskId, {
-          status: 'completed',
-          progress: 100,
-          parsed_reviews: 0,
-          total_reviews: 0,
-          completed_at: new Date(),
-          updated_at: new Date()
-        });
-        
-        this.emitComplete(taskId, product.id, 0);
-        return;
-      }
+      await queries.updateParsingTask(taskId, { total_reviews: totalReviews });
+      this.emitProgress(taskId, 15, 0, totalReviews, 'Загрузка отзывов...');
 
-      // Обновляем задачу с общим количеством
-      await queries.updateParsingTask(taskId, {
-        total_reviews: totalReviews,
-        updated_at: new Date()
-      });
-
-      // Пагинированный парсинг
-      let page = 1;
       let parsedCount = 0;
-      const pageSize = 20; // будет зависеть от парсера
-      const maxPages = Math.ceil(totalReviews / pageSize);
+      const pageSize = 20;
+      const totalPages = Math.max(1, Math.ceil(totalReviews / pageSize));
 
-      while (parsedCount < totalReviews) {
-        // Обновляем статус
-        const progress = 10 + Math.floor((parsedCount / totalReviews) * 90);
-        
-        this.emitProgress(
-          taskId, 
-          progress, 
-          parsedCount, 
-          totalReviews, 
-          `Парсинг страницы ${page}/${maxPages}...`
-        );
-
-        try {
-          // Парсим страницу
-          const parsedReviews = await parser.parsePage(productUrl, page);
-          
-          // Сохраняем и анализируем каждый отзыв
-          for (const review of parsedReviews) {
-            await this.processReview(product.id, review, taskId);
-            parsedCount++;
-          }
-
-          // Обновляем прогресс в БД
-          await queries.updateParsingTask(taskId, {
-            progress,
-            parsed_reviews: parsedCount,
-            updated_at: new Date()
-          });
-
-          page++;
-          
-          // Небольшая задержка между запросами
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          
-        } catch (pageError) {
-          logger.error(`Ошибка при парсинге страницы ${page} задачи ${taskId}: ${pageError}`);
-          // Продолжаем со следующей страницей
-          page++;
+      for (let page = 1; page <= totalPages; page++) {
+        const currentTask = await queries.getParsingTaskById(taskId);
+        if (currentTask?.status === 'cancelled') {
+          logger.info(`Задача ${taskId} была отменена`);
+          return;
         }
+
+        const reviews = await parser.parsePage(productUrl, page);
+        if (!reviews.length) break;
+
+        for (const review of reviews) {
+          await this.processReview(product.id, review, marketplace);
+          parsedCount++;
+        }
+
+        const progress = 15 + Math.floor((page / totalPages) * 85);
+        this.emitProgress(taskId, progress, parsedCount, totalReviews, `Обработано ${parsedCount}/${totalReviews} отзывов...`);
+        await queries.updateParsingTask(taskId, { progress, parsed_reviews: parsedCount });
       }
 
-      // Завершаем задачу
       await queries.updateParsingTask(taskId, {
-        progress: 100,
-        parsed_reviews: totalReviews,
         status: 'completed',
-        completed_at: new Date(),
-        updated_at: new Date()
+        progress: 100,
+        parsed_reviews: parsedCount,
+        total_reviews: totalReviews,
+        completed_at: new Date()
       });
 
-      this.emitComplete(taskId, product.id, totalReviews);
-      
-      logger.info(`Задача ${taskId} успешно завершена: обработано ${totalReviews} отзывов`);
+      await invalidateUserAnalyticsCache(userId);
+      this.emitComplete(taskId, product.id, parsedCount);
+      logger.info(`Задача ${taskId} завершена: ${parsedCount} отзывов`);
 
     } catch (error) {
-      logger.error(`Ошибка в задаче парсинга ${taskId}: ${error}`);
-      
-      // Обновляем статус на failed
+      logger.error(`Ошибка задачи ${taskId}: ${error}`);
       await queries.updateParsingTask(taskId, {
         status: 'failed',
         error: error instanceof Error ? error.message : 'Неизвестная ошибка',
-        completed_at: new Date(),
-        updated_at: new Date()
+        completed_at: new Date()
       });
-      
       this.emitError(taskId, error instanceof Error ? error.message : 'Неизвестная ошибка');
     }
   }
 
-  /**
-   * Получение или создание продукта
-   */
-  private async getOrCreateProduct(productInfo: ProductInfo, userId: number) {
-    try {
-      // Пытаемся найти продукт по external_id
-      const existingProduct = await queries.findProductByExternalId(
-        productInfo.externalId, 
-        productInfo.marketplace
-      );
-      
-      if (existingProduct) {
-        return existingProduct;
-      }
+  // ────────────────────────────────────────────────────────────────────────────
 
-      // Создаем новый продукт
-      return await queries.createProduct({
-        name: productInfo.name,
-        brand: productInfo.brand,
-        external_id: productInfo.externalId,
-        marketplace: productInfo.marketplace,
-        url: productInfo.url,
-        user_id: userId
-      });
-    } catch (error) {
-      logger.error(`Ошибка при создании продукта: ${error}`);
-      throw new ApiError(500, 'Не удалось создать продукт');
-    }
+  private async getOrCreateProduct(
+    name: string,
+    externalId: string,
+    marketplace: Marketplace,
+    url: string,
+    userId: number
+  ) {
+    const existing = await queries.findProductByExternalId(externalId, marketplace);
+    if (existing) return existing;
+
+    return queries.createProduct({ name, external_id: externalId, marketplace, url, user_id: userId });
   }
 
-  /**
-   * Обработка одного отзыва
-   */
-  private async processReview(productId: number, review: ParsedReview, taskId: string) {
+  private async processReview(productId: number, review: ParsedReview, marketplace: string) {
     try {
-      // Проверяем дубликат по external_id (если есть)
+      // Пропускаем дубликаты
       if (review.external_id) {
-        const existing = await queries.findReviewByExternalId(review.external_id, 'any');
+        const existing = await queries.findReviewByExternalId(review.external_id, marketplace);
         if (existing) return;
       }
 
-      // Анализ тональности с помощью нашего сервиса
+      if (!review.text?.trim()) return;
+
       const sentiment = await sentimentService.analyzeReview(review.text);
-      
-      // Сохраняем отзыв в БД
+
       await queries.createReview({
-        product_id: productId,
-        external_id: review.external_id || null,
-        marketplace: 'unknown', // будет определено из контекста
-        author: review.author || 'Аноним',
-        rating: review.rating || 0,
-        text: review.text,
-        date: review.date || new Date(),
+        product_id:      productId,
+        external_id:     review.external_id ?? null,
+        marketplace,
+        author:          review.author || 'Аноним',
+        rating:          review.rating >= 1 && review.rating <= 5 ? review.rating : 3,
+        text:            review.text,
+        date:            review.date ?? new Date(),
         sentiment_score: sentiment.score,
         sentiment_label: sentiment.sentiment,
-        pros: review.pros || null,
-        cons: review.cons || null
+        pros:            review.pros ?? null,
+        cons:            review.cons ?? null
       });
-
-    } catch (error) {
-      logger.error(`Ошибка при обработке отзыва: ${error}`);
-      // Не прерываем процесс из-за одного отзыва
+    } catch (err) {
+      logger.error(`Ошибка сохранения отзыва: ${err}`);
     }
   }
 
-  /**
-   * Отправка прогресса через Socket.IO
-   */
-  private emitProgress(
-    taskId: string, 
-    progress: number, 
-    parsed: number, 
-    total: number,
-    message: string
-  ) {
-    if (io) {
-      io.emit(`task:${taskId}:progress`, {
-        taskId,
-        progress,
-        parsedReviews: parsed,
-        totalReviews: total,
-        message,
-        timestamp: new Date()
-      });
-    }
+  // ────────────────────────────────────────────────────────────────────────────
+
+  private emitProgress(taskId: string, progress: number, parsed: number, total: number, message: string) {
+    const io = getSocket();
+    if (!io) return;
+    const payload = { taskId, progress, parsedReviews: parsed, totalReviews: total, message, timestamp: new Date() };
+    io.to(`task:${taskId}`).emit('parsing:progress', payload);
+    io.emit(`task:${taskId}:progress`, payload);
   }
 
-  /**
-   * Отправка завершения
-   */
   private emitComplete(taskId: string, productId: number, total: number) {
-    if (io) {
-      io.emit(`task:${taskId}:completed`, {
-        taskId,
-        productId,
-        totalReviews: total,
-        message: 'Парсинг успешно завершен',
-        timestamp: new Date()
-      });
-    }
+    const io = getSocket();
+    if (!io) return;
+    const payload = { taskId, productId, totalReviews: total, message: 'Парсинг завершён', timestamp: new Date() };
+    io.to(`task:${taskId}`).emit('parsing:completed', payload);
+    io.emit(`task:${taskId}:completed`, payload);
   }
 
-  /**
-   * Отправка ошибки
-   */
   private emitError(taskId: string, error: string) {
-    if (io) {
-      io.emit(`task:${taskId}:error`, {
-        taskId,
-        error,
-        message: 'Ошибка при парсинге',
-        timestamp: new Date()
-      });
-    }
+    const io = getSocket();
+    if (!io) return;
+    const payload = { taskId, error, message: 'Ошибка парсинга', timestamp: new Date() };
+    io.to(`task:${taskId}`).emit('parsing:error', payload);
+    io.emit(`task:${taskId}:error`, payload);
   }
 
-  /**
-   * Получение статуса задачи
-   */
-  async getTaskStatus(taskId: string): Promise<any> {
+  // ────────────────────────────────────────────────────────────────────────────
+
+  async getTaskStatus(taskId: string) {
     const task = await queries.getParsingTaskById(taskId);
-    if (!task) {
-      throw new ApiError(404, 'Задача не найдена');
-    }
+    if (!task) throw new ApiError(404, 'Задача не найдена');
     return task;
   }
 
-  /**
-   * Получение задач пользователя
-   */
-  async getUserTasks(userId: number): Promise<any[]> {
-    return await queries.getUserTasks(userId);
+  async getUserTasks(userId: number) {
+    return queries.getUserTasks(userId);
   }
 
-  /**
-   * Отмена задачи
-   */
   async cancelTask(taskId: string, userId: number): Promise<void> {
     const task = await queries.getParsingTaskById(taskId);
-    
-    if (!task) {
-      throw new ApiError(404, 'Задача не найдена');
-    }
-    
-    if (task.user_id !== userId) {
-      throw new ApiError(403, 'Нет доступа к этой задаче');
-    }
-    
+    if (!task) throw new ApiError(404, 'Задача не найдена');
+    if (task.user_id !== userId) throw new ApiError(403, 'Нет доступа к этой задаче');
+
     if (task.status === 'running' || task.status === 'pending') {
-      await queries.updateParsingTask(taskId, {
-        status: 'cancelled',
-        completed_at: new Date(),
-        updated_at: new Date()
-      });
-      
-      this.emitProgress(taskId, task.progress, task.parsed_reviews, task.total_reviews, 'Задача отменена');
+      await queries.updateParsingTask(taskId, { status: 'cancelled', completed_at: new Date() });
     }
-  }
-}
-
-// ============================================
-// Реализации парсеров для конкретных маркетплейсов
-// ============================================
-
-class WildberriesParser implements MarketplaceParser {
-  async getProductInfo(url: string): Promise<ProductInfo> {
-    // TODO: Реализовать получение информации о товаре с Wildberries
-    // Использовать axios + cheerio
-    return {
-      name: 'Название товара',
-      externalId: '123456',
-      marketplace: 'wildberries',
-      url
-    };
-  }
-
-  async getTotalReviews(url: string): Promise<number> {
-    // TODO: Реализовать подсчет отзывов
-    return 100;
-  }
-
-  async parsePage(url: string, page: number): Promise<ParsedReview[]> {
-    // TODO: Реализовать парсинг страницы отзывов
-    return [];
-  }
-}
-
-class OzonParser implements MarketplaceParser {
-  async getProductInfo(url: string): Promise<ProductInfo> {
-    // TODO: Реализовать получение информации о товаре с Ozon
-    return {
-      name: 'Название товара',
-      externalId: '123456',
-      marketplace: 'ozon',
-      url
-    };
-  }
-
-  async getTotalReviews(url: string): Promise<number> {
-    // TODO: Реализовать подсчет отзывов
-    return 100;
-  }
-
-  async parsePage(url: string, page: number): Promise<ParsedReview[]> {
-    // TODO: Реализовать парсинг страницы отзывов
-    return [];
-  }
-}
-
-class YandexMarketParser implements MarketplaceParser {
-  async getProductInfo(url: string): Promise<ProductInfo> {
-    // TODO: Реализовать получение информации о товаре с Яндекс.Маркет
-    return {
-      name: 'Название товара',
-      externalId: '123456',
-      marketplace: 'yandex_market',
-      url
-    };
-  }
-
-  async getTotalReviews(url: string): Promise<number> {
-    // TODO: Реализовать подсчет отзывов
-    return 100;
-  }
-
-  async parsePage(url: string, page: number): Promise<ParsedReview[]> {
-    // TODO: Реализовать парсинг страницы отзывов
-    return [];
   }
 }
 
